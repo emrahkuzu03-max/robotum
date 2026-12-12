@@ -184,3 +184,9 @@ a.ders-kart:active{transform:translateY(3px);box-shadow:0 2px 0 var(--ink)}
 .liste .kurallar{display:flex;flex-wrap:wrap;gap:8px;flex-basis:100%}
 .liste .kural{display:flex;gap:6px;align-items:center;font-weight:700;background:rgba(255,255,255,.18);border-radius:10px;padding:4px 8px}
 .liste .tasi{display:flex;gap:6px;margin-left:auto}
+
+/* Bağlantı kontrolü */
+.kontrol{background:var(--gri);border-radius:16px;padding:10px 16px;max-width:640px}
+.kontrol p{margin:6px 0;font-weight:700}
+.kontrol .kotu{color:var(--kirmizi)}
+.kontrol summary{font-weight:800;cursor:pointer;min-height:40px;display:flex;align-items:center}
