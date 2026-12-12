@@ -9,6 +9,7 @@ import { simKur } from './sim.js';
 
 const icerik = $('#icerik');
 let temizle = () => {};
+let sonHata = '';
 
 /* ---------- Bağlantı çubuğu ---------- */
 const d = ev3.destek;
@@ -28,11 +29,14 @@ async function baglan(tur) {
     const sonuc = await (tur === 'usb' ? ev3.usb() : ev3.bt());
     if (sonuc === null) return;
     if (sonuc) mesaj('Robot bağlandı! Bip sesini duydun mu?', true);
-    else mesaj(tur === 'bt' ? 'Bağlandı ama robot cevap vermedi. Bağlantıyı kesip listedeki diğer EV3 seçeneğini dene.' : 'Bağlandı ama robot cevap vermedi. EV3 açık mı?');
+    else sonHata = new Date().toLocaleTimeString('tr-TR') + ' – bağlandı ama EV3 cevap vermedi';
+    if (!sonuc) mesaj(tur === 'bt' ? 'Bağlandı ama robot cevap vermedi. Bağlantıyı kesip listedeki diğer EV3 seçeneğini dene.' : 'Bağlandı ama robot cevap vermedi. EV3 açık mı?');
   } catch (e) {
     console.warn(e);
-    if (e && e.name === 'NotFoundError') return; // kullanıcı listeyi kapattı
-    mesaj(tur === 'bt' ? 'Bluetooth ile bağlanılamadı. EV3 açık mı, tabletle eşleştirildi mi?' : 'USB ile bağlanılamadı. Kabloyu çıkarıp takıp tekrar dene.');
+    const ayrinti = e ? `${e.name || ''}: ${e.message || e}` : '';
+    sonHata = new Date().toLocaleTimeString('tr-TR') + ' – ' + (tur === 'bt' ? 'Bluetooth' : 'USB') + ' – ' + ayrinti;
+    if (e && e.name === 'NotFoundError') { mesaj('Listeden bir cihaz seçilmedi. Listede EV3 yoksa Ayarlar sayfasındaki “Bağlantı kontrolü”ne bak.'); return; }
+    mesaj((tur === 'bt' ? 'Bluetooth ile bağlanılamadı. ' : 'USB ile bağlanılamadı. ') + 'Hata: ' + ayrinti);
   }
 }
 $('#usb').onclick = () => baglan('usb');
@@ -164,12 +168,13 @@ function tuglaAlani(alan, ders, gorev) {
     <div class="sesler"><button data-ses="bip">Bip</button><button data-ses="sarki">Şarkı</button></div>
     <details class="yardim" open><summary>Robotu tablete nasıl bağlarım?</summary>
       <ol>
-        <li>EV3’ü aç. Tuğlada: Ayarlar (anahtar simgesi) → <b>Bluetooth</b> → işaretle. <b>Visibility</b> (görünürlük) de açık olsun.</li>
+        <li>EV3’ü aç. Tuğlada: Ayarlar (anahtar simgesi) → <b>Bluetooth</b> → <b>Bluetooth</b> ve <b>Visibility</b> işaretli olsun, <b>iPhone/iPad/iPod</b> işaretli <b>olmasın</b>.</li>
         <li>Tablette: Ayarlar → Bluetooth → yeni cihaz ara → <b>EV3</b>’ü seç. EV3 ekranında onay iste, şifre <b>1234</b>.</li>
         <li>Bu sayfada yukarıdaki <b>Bluetooth ile bağlan</b> düğmesine bas, listeden EV3’ü seç.</li>
         <li>Robot “bip” derse bağlandın!</li>
       </ol>
-      <p class="ipucu">Bilgisayarda USB kablo ile de bağlanabilirsin: kabloyu EV3’ün üstündeki <b>PC</b> yuvasına tak, “USB ile bağlan”a bas.</p>
+      <p class="ipucu"><b>USB kablo tablette çalışmaz</b>, tablette sadece Bluetooth kullanılır. Bilgisayarda ise USB kablo ile de bağlanabilirsin: kabloyu EV3’ün üstündeki <b>PC</b> yuvasına tak, “USB ile bağlan”a bas.</p>
+      <p class="ipucu">Bağlanmıyorsa: Ayarlar sayfasındaki <a href="#ayarlar">Bağlantı kontrolü</a> bölümüne bak.</p>
     </details>`;
   const kaynak = alan.querySelector('.kaynak');
   const iptal = ev3.durumDinle(mod => { kaynak.innerHTML = mod ? '<b class="iyi">Robot bağlı.</b> Ses hem robottan hem bu cihazdan çıkar.' : 'Robot bağlı değil. Ses bu cihazdan çıkar.'; });
@@ -308,6 +313,8 @@ function ayarSayfasi() {
         <label>Sesler bu cihazdan da çalsın <input type="checkbox" id="pcSes"></label>
       </div>
       <p class="ipucu">Robot tam 90° dönmüyorsa: az dönüyorsa süreyi artır, fazla dönüyorsa azalt.</p>
+      <h2>Bağlantı kontrolü</h2>
+      <div class="kontrol" id="kontrol"></div>
       <h2>Ebeveyn / öğretmen</h2>
       <div class="ayarlar">
         <label>Bütün dersleri aç (kilitleri kaldır) <input type="checkbox" id="hepsi"></label>
@@ -315,6 +322,21 @@ function ayarSayfasi() {
         <p class="ipucu" id="sifirNot"></p>
       </div>
     </article>`;
+  const surum = (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1];
+  const satir = (ok, metin) => `<p class="${ok ? 'iyi' : 'kotu'}">${ok ? '✓' : '✗'} ${metin}</p>`;
+  $('#kontrol').innerHTML = [
+    satir(!!surum, surum ? `Chrome sürümü: ${surum}` : 'Chrome bulunamadı. Lütfen Chrome kullan (Samsung Internet, Firefox ve iPad çalışmaz).'),
+    satir(location.protocol === 'https:' || location.protocol === 'file:', 'Güvenli bağlantı (https)'),
+    satir(ev3.destek.bt, ev3.destek.bt ? 'Bluetooth ile bağlanma destekleniyor' : 'Bu tarayıcı Bluetooth ile bağlanamıyor. Chrome’u Play Store’dan en son sürüme güncelle.'),
+    satir(ev3.destek.usb, ev3.destek.usb ? 'USB ile bağlanma destekleniyor' : 'USB ile bağlanma yok (tablette normal, sadece bilgisayarda çalışır)'),
+    `<p><b>Son hata:</b> ${esc(sonHata || 'yok')}</p>`,
+    `<details><summary>EV3 listede görünmüyorsa</summary><ol>
+      <li>EV3’te Bluetooth menüsünde <b>iPhone/iPad/iPod</b> işaretini kaldır, EV3’ü kapatıp aç.</li>
+      <li>Tabletin Bluetooth ayarlarında EV3’ü “Unut” de, yeniden eşleştir (şifre 1234, EV3 ekranında onayla).</li>
+      <li>Tablet Ayarlar → Uygulamalar → Chrome → İzinler → <b>Yakındaki cihazlar</b> iznini aç.</li>
+      <li>Chrome’u Play Store’dan güncelle, sonra bu sayfayı yeniden aç.</li>
+    </ol></details>`
+  ].join('');
   const bag = (id, alan, oku, yaz) => { const e = $('#' + id); yaz(e, ayar[alan]); e.onchange = () => { ayar[alan] = oku(e); ayarKaydet(); }; };
   bag('solP', 'sol', e => e.value, (e, v) => e.value = v);
   bag('sagP', 'sag', e => e.value, (e, v) => e.value = v);

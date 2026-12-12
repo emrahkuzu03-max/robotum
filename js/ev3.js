@@ -67,7 +67,12 @@ class EV3 {
     return this._dene();
   }
   async bt() {
-    const p = await navigator.serial.requestPort();
+    // Android'de Chrome'a seri port profilini (SPP) açıkça soruyoruz; bilgisayarda COM portları da listelensin
+    const SPP = '00001101-0000-1000-8000-00805f9b34fb';
+    const android = /Android/i.test(navigator.userAgent);
+    const p = await navigator.serial.requestPort(android
+      ? { filters: [{ bluetoothServiceClassId: SPP }], allowedBluetoothServiceClassIds: [SPP] }
+      : {});
     await p.open({ baudRate: 115200 });
     this.port = p; this.yazici = p.writable.getWriter(); this.mod = 'bt'; this.tampon = new Uint8Array(0);
     this._oku(); this._bildir();
