@@ -177,6 +177,25 @@ a.ders-kart:active{transform:translateY(3px);box-shadow:0 2px 0 var(--ink)}
 .ayarlar label{display:flex;justify-content:space-between;gap:12px;align-items:center;font-weight:700}
 .ayarlar select,.ayarlar input[type=number]{font-size:18px;padding:6px 10px;border-radius:10px;border:2px solid var(--ink);width:110px;min-height:44px}
 .ayarlar input[type=checkbox]{width:26px;height:26px}
+
+/* Biliyor muydun? */
+.ilginc{background:var(--sari);border-radius:18px;padding:14px 18px;border:3px solid var(--ink)}
+.ilginc h3{font-size:23px;margin-bottom:4px}
+.ilginc p{margin:0}
+
+/* Sorular */
+.soru h2 small{font-size:18px;color:#555;font-weight:700}
+.soru-blok{padding:10px 0;border-top:2px dashed #ddd}
+.soru-blok:first-of-type{border-top:0}
+.soru-metin{font-weight:700;font-size:19px}
+.soru-blok.cozuldu .secenekler button:not(.dogru){opacity:.45}
+
+/* Sahneli dersler */
+.sensor-oku{margin:8px 0 0;font-weight:700;background:var(--gri);border-radius:12px;padding:6px 12px}
+.liste select{font-size:17px;border-radius:10px;border:0;padding:6px 8px;color:var(--ink);min-height:40px}
+.liste .kurallar{display:flex;flex-wrap:wrap;gap:8px;flex-basis:100%}
+.liste .kural{display:flex;gap:6px;align-items:center;font-weight:700;background:rgba(255,255,255,.18);border-radius:10px;padding:4px 8px}
+.liste .tasi{display:flex;gap:6px;margin-left:auto}
 </style>
 </head>
 <body>
@@ -393,11 +412,35 @@ class EV3 {
 const ev3 = new EV3();
 
 /* ---- js/sim.js ---- */
-// Ekrandaki robot: yukarıdan görünüş, gittiği yolu çizer
+// Ekrandaki robot: yukarıdan görünüş, gittiği yolu çizer.
+// Sahneler: 'bos', 'engel' (duvar), 'renk' (renkli kareler), 'cizgi' (siyah pist).
+// Sanal sensörler: mesafe (cm), renk (EV3 renk kodu), dokunma (çarptı mı).
 
-function simKur(cv) {
-  const W = 640, H = 440, ctx = cv.getContext('2d');
-  const s = { x: W / 2, y: H / 2, a: -Math.PI / 2, l: 0, r: 0, iz: [[W / 2, H / 2]], kalem: true, calis: true };
+const W = 640, H = 440;
+const PX_CM = 5;                 // 5 piksel = 1 cm
+const RENK_HEX = { 1: '#111', 2: '#0055bf', 3: '#13a05a', 4: '#ffcf00', 5: '#e3000b', 6: '#fff', 7: '#7a4a1f' };
+
+// Pist: elips şeklinde siyah çizgi
+const PIST = { cx: 320, cy: 220, rx: 230, ry: 150, kalin: 22 };
+const pistNoktalari = Array.from({ length: 360 }, (_, i) => {
+  const t = i / 360 * Math.PI * 2;
+  return [PIST.cx + PIST.rx * Math.cos(t), PIST.cy + PIST.ry * Math.sin(t)];
+});
+const pisteUzaklik = (x, y) => { let m = 1e9; for (const [px, py] of pistNoktalari) m = Math.min(m, Math.hypot(px - x, py - y)); return m; };
+
+const SAHNE = {
+  bos:   { baslangic: { x: W / 2, y: H / 2, a: -Math.PI / 2 }, engeller: [], kareler: [] },
+  engel: { baslangic: { x: W / 2, y: 390, a: -Math.PI / 2 }, engeller: [{ x: 200, y: 30, w: 240, h: 36 }], kareler: [] },
+  renk:  { baslangic: { x: W / 2, y: 400, a: -Math.PI / 2 }, engeller: [],
+           kareler: [{ x: 270, y: 290, w: 100, h: 40, r: 3 }, { x: 270, y: 195, w: 100, h: 40, r: 2 }, { x: 270, y: 100, w: 100, h: 40, r: 5 }, { x: 270, y: 20, w: 100, h: 40, r: 4 }] },
+  cizgi: { baslangic: { x: PIST.cx, y: PIST.cy - PIST.ry + 14, a: Math.PI }, engeller: [], kareler: [], pist: true }
+};
+
+function simKur(cv, sahneAdi = 'bos') {
+  const ctx = cv.getContext('2d');
+  const sahne = SAHNE[sahneAdi] || SAHNE.bos;
+  const s = { ...sahne.baslangic, l: 0, r: 0, iz: [], kalem: true, calis: true, carpti: false, izle: null };
+  s.iz = [[s.x, s.y]];
   let olcek = 1;
   const boyutla = () => {
     const w = cv.clientWidth, dpr = window.devicePixelRatio || 1;
@@ -406,34 +449,67 @@ function simKur(cv) {
   };
   const ro = new ResizeObserver(boyutla); ro.observe(cv); boyutla();
 
+  const icinde = (x, y, k) => x >= k.x && x <= k.x + k.w && y >= k.y && y <= k.y + k.h;
+  const engelde = (x, y) => x < 0 || y < 0 || x > W || y > H || sahne.engeller.some(e => icinde(x, y, e));
+  const onNokta = (uzak) => [s.x + Math.cos(s.a) * uzak, s.y + Math.sin(s.a) * uzak];
+
+  function renkAt(x, y) {
+    if (sahne.pist && pisteUzaklik(x, y) <= PIST.kalin / 2) return 1;
+    const k = sahne.kareler.find(k => icinde(x, y, k));
+    return k ? k.r : 6;
+  }
+  function mesafe() {
+    const [x0, y0] = onNokta(28);
+    for (let d = 0; d < 255 * PX_CM; d += 2) {
+      if (engelde(x0 + Math.cos(s.a) * d, y0 + Math.sin(s.a) * d)) return Math.min(255, d / PX_CM);
+    }
+    return 255;
+  }
+
   function ciz() {
     ctx.setTransform(olcek, 0, 0, olcek, 0, 0);
     ctx.fillStyle = '#fbfbf7'; ctx.fillRect(0, 0, W, H);
     ctx.strokeStyle = '#e6e6dc'; ctx.lineWidth = 1;
     for (let x = 40; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
     for (let y = 40; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-    ctx.strokeStyle = '#0055bf'; ctx.lineWidth = 4; ctx.lineCap = ctx.lineJoin = 'round';
+    for (const k of sahne.kareler) { ctx.fillStyle = RENK_HEX[k.r]; ctx.fillRect(k.x, k.y, k.w, k.h); ctx.strokeStyle = '#1b1b1b'; ctx.lineWidth = 2; ctx.strokeRect(k.x, k.y, k.w, k.h); }
+    if (sahne.pist) { ctx.strokeStyle = '#111'; ctx.lineWidth = PIST.kalin; ctx.beginPath(); ctx.ellipse(PIST.cx, PIST.cy, PIST.rx, PIST.ry, 0, 0, Math.PI * 2); ctx.stroke(); }
+    for (const e of sahne.engeller) {
+      ctx.fillStyle = '#b5651d'; ctx.fillRect(e.x, e.y, e.w, e.h);
+      ctx.strokeStyle = '#1b1b1b'; ctx.lineWidth = 3; ctx.strokeRect(e.x, e.y, e.w, e.h);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('DUVAR', e.x + e.w / 2, e.y + e.h / 2 + 6);
+    }
+    ctx.strokeStyle = sahne.pist ? '#ffcf00' : '#0055bf'; ctx.lineWidth = 4; ctx.lineCap = ctx.lineJoin = 'round';
     ctx.beginPath(); let yeni = true;
     for (const p of s.iz) { if (!p) { yeni = true; continue; } if (yeni) { ctx.moveTo(p[0], p[1]); yeni = false; } else ctx.lineTo(p[0], p[1]); }
     ctx.stroke();
     ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.a + Math.PI / 2);
     ctx.fillStyle = '#1b1b1b'; ctx.fillRect(-29, -16, 9, 32); ctx.fillRect(20, -16, 9, 32);
-    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#1b1b1b'; ctx.lineWidth = 3;
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = s.carpti ? '#e3000b' : '#1b1b1b'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.roundRect(-20, -26, 40, 52, 7); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#cfe3c8'; ctx.fillRect(-13, -18, 26, 14); ctx.strokeRect(-13, -18, 26, 14);
+    ctx.fillStyle = '#cfe3c8'; ctx.strokeStyle = '#1b1b1b'; ctx.fillRect(-13, -18, 26, 14); ctx.strokeRect(-13, -18, 26, 14);
     ctx.fillStyle = '#e3000b'; ctx.beginPath(); ctx.arc(0, 10, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#ffcf00'; ctx.beginPath(); ctx.moveTo(0, -40); ctx.lineTo(-9, -29); ctx.lineTo(9, -29); ctx.closePath(); ctx.fill(); ctx.stroke();
+    if (sahneAdi !== 'bos') { ctx.fillStyle = '#7ad0ff'; ctx.strokeStyle = '#1b1b1b'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, -32, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
     ctx.restore();
+    if (s.carpti) { ctx.fillStyle = '#e3000b'; ctx.font = 'bold 26px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('ÇARPTI!', s.x, s.y - 50); }
   }
+
   let son = performance.now();
   function kare(t) {
     if (!s.calis) return;
     const dt = Math.min(0.05, (t - son) / 1000); son = t;
-    const v = s.l + s.r; // hız 50 → 100 piksel/sn
+    const v = s.l + s.r; // hız 50 → 100 piksel/sn (20 cm/sn)
     const w = ((s.r - s.l) / 100) * (Math.PI / 2) / (ayar.donus / 1000);
     s.a -= w * dt;
-    s.x = Math.max(30, Math.min(W - 30, s.x + Math.cos(s.a) * v * dt));
-    s.y = Math.max(30, Math.min(H - 30, s.y + Math.sin(s.a) * v * dt));
+    const nx = Math.max(30, Math.min(W - 30, s.x + Math.cos(s.a) * v * dt));
+    const ny = Math.max(30, Math.min(H - 30, s.y + Math.sin(s.a) * v * dt));
+    // Robotun burnu duvara girecekse ilerleme, "çarptı" de
+    const yon = v >= 0 ? 1 : -1;
+    const bx = nx + Math.cos(s.a) * 30 * yon, by = ny + Math.sin(s.a) * 30 * yon;
+    if (sahne.engeller.some(e => icinde(bx, by, e))) { if (v !== 0) s.carpti = true; }
+    else { s.x = nx; s.y = ny; }
+    if (s.izle && (s.l || s.r)) { s.izle.toplam++; const [sx, sy] = onNokta(32); if (pisteUzaklik(sx, sy) < 34) s.izle.uzerinde++; }
     if (s.kalem) {
       const p = s.iz[s.iz.length - 1];
       if (!p || Math.hypot(p[0] - s.x, p[1] - s.y) > 2) { s.iz.push([s.x, s.y]); if (s.iz.length > 5000) s.iz.shift(); }
@@ -444,9 +520,18 @@ function simKur(cv) {
 
   return {
     sur(l, r) { s.l = l; s.r = r; },
-    ortala() { s.x = W / 2; s.y = H / 2; s.a = -Math.PI / 2; s.iz = [[s.x, s.y]]; },
+    ortala() { Object.assign(s, sahne.baslangic, { carpti: false }); s.iz = [[s.x, s.y]]; },
     sil() { s.iz = [[s.x, s.y]]; },
     kalem(acik) { s.kalem = acik; if (!acik) s.iz.push(null); },
+    sensor(tur) {
+      if (tur === 'mesafe') return mesafe();
+      if (tur === 'renk') { const [x, y] = onNokta(32); return renkAt(x, y); }
+      if (tur === 'dokunma') return s.carpti ? 1 : 0;
+      return 0;
+    },
+    izlemeBasla() { s.izle = { toplam: 0, uzerinde: 0 }; },
+    izlemeBitir() { const i = s.izle; s.izle = null; return i && i.toplam ? i.uzerinde / i.toplam : 0; },
+    durum() { const [x, y] = onNokta(32); return { carpti: s.carpti, mesafe: mesafe(), renk: renkAt(x, y) }; },
     kapat() { s.calis = false; ro.disconnect(); }
   };
 }
@@ -462,7 +547,7 @@ const KATMANLAR = [
 ];
 
 const R = {
-  tugla: `<svg viewBox="0 0 200 160"><rect x="50" y="10" width="100" height="140" rx="14" fill="#fff" stroke="#1b1b1b" stroke-width="5"/><rect x="66" y="26" width="68" height="44" rx="5" fill="#cfe3c8" stroke="#1b1b1b" stroke-width="4"/><circle cx="100" cy="110" r="16" fill="#e3000b" stroke="#1b1b1b" stroke-width="4"/><g font-family="sans-serif" font-weight="700" font-size="13" fill="#1b1b1b"><text x="58" y="8">1 2 3 4</text><text x="60" y="166">A B C D</text></g><rect x="20" y="40" width="22" height="80" rx="6" fill="#1b1b1b"/><rect x="158" y="40" width="22" height="80" rx="6" fill="#1b1b1b"/></svg>`,
+  tugla: `<svg viewBox="0 -8 200 180"><rect x="50" y="10" width="100" height="140" rx="14" fill="#fff" stroke="#1b1b1b" stroke-width="5"/><rect x="66" y="26" width="68" height="44" rx="5" fill="#cfe3c8" stroke="#1b1b1b" stroke-width="4"/><circle cx="100" cy="110" r="16" fill="#e3000b" stroke="#1b1b1b" stroke-width="4"/><g font-family="sans-serif" font-weight="700" font-size="13" fill="#1b1b1b"><text x="58" y="8">1 2 3 4</text><text x="60" y="166">A B C D</text></g><rect x="20" y="40" width="22" height="80" rx="6" fill="#1b1b1b"/><rect x="158" y="40" width="22" height="80" rx="6" fill="#1b1b1b"/></svg>`,
   dokunma: `<svg viewBox="0 0 200 160"><rect x="40" y="40" width="110" height="80" rx="14" fill="#fff" stroke="#1b1b1b" stroke-width="5"/><rect x="150" y="62" width="30" height="36" rx="6" fill="#e3000b" stroke="#1b1b1b" stroke-width="4"/><path d="M165 70v20M156 80h18" stroke="#fff" stroke-width="5" stroke-linecap="round"/><rect x="10" y="70" width="30" height="20" rx="4" fill="#1b1b1b"/><path d="M188 50l8-8M190 80h8M188 110l8 8" stroke="#e3000b" stroke-width="4" stroke-linecap="round"/></svg>`,
   renk: `<svg viewBox="0 0 200 160"><rect x="50" y="20" width="100" height="90" rx="14" fill="#fff" stroke="#1b1b1b" stroke-width="5"/><circle cx="100" cy="65" r="26" fill="#1b1b1b"/><circle cx="100" cy="65" r="13" fill="#7ad0ff"/><path d="M75 118l-25 32h100l-25-32z" fill="#ffcf00" opacity=".55"/><rect x="40" y="148" width="40" height="10" fill="#e3000b"/><rect x="80" y="148" width="40" height="10" fill="#13a05a"/><rect x="120" y="148" width="40" height="10" fill="#0055bf"/></svg>`,
   mesafe: `<svg viewBox="0 0 200 160"><rect x="20" y="45" width="100" height="70" rx="14" fill="#fff" stroke="#1b1b1b" stroke-width="5"/><circle cx="52" cy="80" r="19" fill="#1b1b1b"/><circle cx="88" cy="80" r="19" fill="#1b1b1b"/><circle cx="52" cy="80" r="8" fill="#e3000b"/><circle cx="88" cy="80" r="8" fill="#e3000b"/><g fill="none" stroke="#0055bf" stroke-width="5" stroke-linecap="round"><path d="M130 60q12 20 0 40"/><path d="M146 50q20 30 0 60"/><path d="M162 40q28 40 0 80"/></g><rect x="184" y="30" width="10" height="100" rx="3" fill="#1b1b1b"/></svg>`,
@@ -471,6 +556,10 @@ const R = {
   kumanda: `<svg viewBox="0 0 200 160"><g fill="#13a05a" stroke="#1b1b1b" stroke-width="4"><rect x="80" y="10" width="40" height="40" rx="8"/><rect x="80" y="110" width="40" height="40" rx="8"/><rect x="30" y="60" width="40" height="40" rx="8"/><rect x="130" y="60" width="40" height="40" rx="8"/></g><rect x="80" y="60" width="40" height="40" rx="8" fill="#e3000b" stroke="#1b1b1b" stroke-width="4"/></svg>`,
   program: `<svg viewBox="0 0 200 160"><g stroke="#1b1b1b" stroke-width="4"><rect x="30" y="14" width="140" height="34" rx="8" fill="#0055bf"/><rect x="30" y="62" width="140" height="34" rx="8" fill="#13a05a"/><rect x="30" y="110" width="140" height="34" rx="8" fill="#8a3fc4"/></g><g font-family="sans-serif" font-weight="700" font-size="18" fill="#fff"><text x="44" y="37">1  İleri git</text><text x="44" y="85">2  Sağa dön</text><text x="44" y="133">3  Bip</text></g></svg>`
 };
+
+R.engel = `<svg viewBox="0 0 200 160"><rect x="150" y="20" width="34" height="120" fill="#b5651d" stroke="#1b1b1b" stroke-width="5"/><rect x="30" y="55" width="70" height="50" rx="10" fill="#fff" stroke="#1b1b1b" stroke-width="5"/><circle cx="52" cy="80" r="9" fill="#1b1b1b"/><circle cx="78" cy="80" r="9" fill="#1b1b1b"/><g fill="none" stroke="#0055bf" stroke-width="5" stroke-linecap="round"><path d="M108 66q8 14 0 28"/><path d="M120 58q14 22 0 44"/></g><path d="M100 130h46" stroke="#e3000b" stroke-width="5" stroke-dasharray="6 6"/><text x="104" y="152" font-family="sans-serif" font-weight="700" font-size="16" fill="#e3000b">15 cm</text></svg>`;
+R.renkYol = `<svg viewBox="0 0 200 160"><rect x="70" y="118" width="60" height="26" fill="#13a05a" stroke="#1b1b1b" stroke-width="3"/><rect x="70" y="76" width="60" height="26" fill="#0055bf" stroke="#1b1b1b" stroke-width="3"/><rect x="70" y="34" width="60" height="26" fill="#e3000b" stroke="#1b1b1b" stroke-width="3"/><path d="M40 140V30" stroke="#1b1b1b" stroke-width="4" stroke-dasharray="8 6"/><path d="M30 40l10-14 10 14" fill="#1b1b1b"/><circle cx="160" cy="47" r="16" fill="#ffcf00" stroke="#1b1b1b" stroke-width="4"/><path d="M152 47l6 6 10-12" fill="none" stroke="#1b1b1b" stroke-width="4"/></svg>`;
+R.cizgi = `<svg viewBox="0 0 200 160"><ellipse cx="100" cy="80" rx="80" ry="55" fill="none" stroke="#111" stroke-width="14"/><path d="M60 40l14 8-6 6 14 6-8 6 14 6" fill="none" stroke="#ffcf00" stroke-width="4" stroke-linejoin="round"/><rect x="40" y="24" width="30" height="24" rx="5" fill="#fff" stroke="#1b1b1b" stroke-width="4" transform="rotate(-20 55 36)"/></svg>`;
 
 const DERSLER = [
   {
@@ -482,10 +571,14 @@ const DERSLER = [
       ['Harfli çıkışlar: A, B, C, D', 'Alt taraftaki harfli yuvalara motorlar takılır. Motorlar robotun kaslarıdır.'],
       ['Ölçmek ne demek?', 'Sensörler dünyayı ölçer ve tuğlaya bir sayı gönderir. Robot her şeyi sayı olarak görür! Sonraki derslerde her sensörün hangi sayıyı gönderdiğini öğreneceğiz.']
     ],
+    ilginc: 'EV3’ün beyni saniyede milyonlarca işlem yapabilir ve sadece 6 tane kalem pille çalışır.',
     gorev: { metin: 'Robota bağlan ve “Bip” düğmesine bas. Robotun yoksa da basabilirsin, ses bu cihazdan çıkar.',
       kontrol: v => ({ oran: v ? 1 : 0, yazi: v ? 'Bip!' : 'Henüz basılmadı' }) },
-    soru: { metin: 'Sensörler tuğlanın hangi yuvalarına takılır?', secenek: ['1, 2, 3, 4 numaralı yuvalara', 'A, B, C, D harfli yuvalara', 'Pil kapağının içine'], dogru: 0,
-      aciklama: 'Doğru! Sayılar sensörler için, harfler motorlar için.' }
+    sorular: [
+      { metin: 'Sensörler tuğlanın hangi yuvalarına takılır?', secenek: ['1, 2, 3, 4 numaralı yuvalara', 'A, B, C, D harfli yuvalara', 'Pil kapağının içine'], dogru: 0, aciklama: 'Doğru! Sayılar sensörler için.' },
+      { metin: 'Motorlar hangi yuvalara takılır?', secenek: ['1, 2, 3, 4 numaralı yuvalara', 'A, B, C, D harfli yuvalara', 'USB yuvasına'], dogru: 1, aciklama: 'Doğru! Harfler motorlar için.' },
+      { metin: 'Robot dünyayı nasıl “görür”?', secenek: ['Resim olarak', 'Sayı olarak', 'Hiç göremez'], dogru: 1, aciklama: 'Doğru! Sensörler her şeyi sayıya çevirir.' }
+    ]
   },
   {
     id: 2, katman: 1, tur: 'sensor', tipler: [16], olcer: 'dokunma', baslik: 'Dokunma sensörü', resim: R.dokunma,
@@ -495,6 +588,7 @@ const DERSLER = [
       ['Ölçüsü nedir?', 'Sadece iki cevabı var: 1 = basılı, 0 = basılı değil. Buna “evet ya da hayır” ölçüsü denir.'],
       ['Nerede kullanılır?', 'Duvara çarpınca durmak, düğmeye basınca başlamak, kapı zili yapmak.']
     ],
+    ilginc: 'Asansör kapılarının kenarında da dokunmayı algılayan parçalar var. Kapı birine değerse hemen geri açılır.',
     gorev: { metin: 'Sensöre 5 kez bas.', kontrol: (v, d) => {
       const bas = v >= 0.5;
       if (bas && !d.onceki) d.sayi = (d.sayi || 0) + 1;
@@ -502,8 +596,11 @@ const DERSLER = [
       const n = Math.min(5, d.sayi || 0);
       return { oran: n / 5, yazi: `${n} / 5 basış` };
     } },
-    soru: { metin: 'Dokunma sensörü kaç farklı cevap verebilir?', secenek: ['10', '2', '100'], dogru: 1,
-      aciklama: 'Doğru! Ya basılı (1) ya da basılı değil (0).' }
+    sorular: [
+      { metin: 'Dokunma sensörü kaç farklı cevap verebilir?', secenek: ['10', '2', '100'], dogru: 1, aciklama: 'Doğru! Ya basılı (1) ya da basılı değil (0).' },
+      { metin: 'Robot dokunma sensöründen “1” aldı. Bu ne demek?', secenek: ['Düğme basılı', 'Düğme bozuk', 'Robot 1 metre gitti'], dogru: 0, aciklama: 'Doğru! 1 = basılı.' },
+      { metin: 'Hangi iş için dokunma sensörü kullanırsın?', secenek: ['Renk tanımak', 'Duvara çarpınca durmak', 'Uzaklık ölçmek'], dogru: 1, aciklama: 'Doğru! Çarpınca düğmeye basılır, robot anlar.' }
+    ]
   },
   {
     id: 3, katman: 1, tur: 'sensor', tipler: [29], olcer: 'renk', baslik: 'Renk sensörü', resim: R.renk,
@@ -514,6 +611,7 @@ const DERSLER = [
       ['İpucu', 'Sensörü nesneye çok yaklaştır, yaklaşık 1 cm. Uzaktan bakınca renkleri karıştırabilir.'],
       ['Nerede kullanılır?', 'Yerdeki siyah çizgiyi izlemek, renkli kartlara göre farklı şeyler yapmak.']
     ],
+    ilginc: 'Renk sensörü kırmızı, yeşil ve mavi ışığa ayrı ayrı bakar. Senin gözün de bu üç renge duyarlı hücrelerle görür!',
     gorev: { metin: 'Evde 3 farklı renk bul ve sensöre göster.', kontrol: (v, d) => {
       d.renkler = d.renkler || new Set();
       const c = Math.round(v);
@@ -521,8 +619,11 @@ const DERSLER = [
       const n = Math.min(3, d.renkler.size);
       return { oran: n / 3, yazi: `${n} / 3 renk bulundu` };
     } },
-    soru: { metin: 'Robot “5” sayısını görürse önünde hangi renk vardır?', secenek: ['Mavi', 'Kırmızı', 'Beyaz'], dogru: 1,
-      aciklama: 'Doğru! 5 kırmızının numarası.' }
+    sorular: [
+      { metin: 'Robot “5” sayısını görürse önünde hangi renk vardır?', secenek: ['Mavi', 'Kırmızı', 'Beyaz'], dogru: 1, aciklama: 'Doğru! 5 kırmızının numarası.' },
+      { metin: 'Renk sensörü en iyi nasıl ölçer?', secenek: ['1 metre uzaktan', 'Nesneye çok yakın tutunca', 'Karanlıkta uzaktan'], dogru: 1, aciklama: 'Doğru! Yaklaşık 1 cm yakından.' },
+      { metin: 'Çizgi izleyen robot hangi iki rengi ayırt etmeli?', secenek: ['Siyah ve beyaz', 'Mor ve turuncu', 'Hiçbir renk'], dogru: 0, aciklama: 'Doğru! Siyah çizgi, beyaz zemin.' }
+    ]
   },
   {
     id: 4, katman: 1, tur: 'sensor', tipler: [30], olcer: 'mesafe', baslik: 'Mesafe sensörü', resim: R.mesafe,
@@ -533,14 +634,18 @@ const DERSLER = [
       ['Nasıl çalışır?', 'Göze benzeyen iki yuvadan biri insanların duyamadığı bir ses gönderir, diğeri yankıyı dinler. Yankı ne kadar geç gelirse şey o kadar uzaktadır.'],
       ['255 ne demek?', 'Önünde hiçbir şey yoksa 255 cm gösterir. Bu “hiçbir şey görmüyorum” demektir.']
     ],
+    ilginc: 'Yarasalar ve yunuslar da aynı yöntemi kullanır: ses gönderip yankısını dinleyerek karanlıkta yollarını bulurlar.',
     gorev: { metin: 'Elini önce 10 cm’den yakına getir, sonra 30 cm’den uzağa götür.', kontrol: (v, d) => {
       d.asama = d.asama || 0;
       if (d.asama === 0 && v < 10) d.asama = 1;
       else if (d.asama === 1 && v > 30 && v < 250) d.asama = 2;
       return { oran: d.asama / 2, yazi: ['Elini 10 cm’den yakına getir', 'Süper! Şimdi 30 cm’den uzağa götür', 'Harika, ikisini de yaptın!'][d.asama] };
     } },
-    soru: { metin: 'Mesafe sensörü hangi birimle ölçer?', secenek: ['Kilogram', 'Derece', 'Santimetre'], dogru: 2,
-      aciklama: 'Doğru! Uzaklığı santimetre (cm) ile ölçer.' }
+    sorular: [
+      { metin: 'Mesafe sensörü hangi birimle ölçer?', secenek: ['Kilogram', 'Derece', 'Santimetre'], dogru: 2, aciklama: 'Doğru! Uzaklığı santimetre (cm) ile ölçer.' },
+      { metin: 'Sensör 255 gösteriyor. Bu ne demek?', secenek: ['Önünde 255 kişi var', 'Önünde hiçbir şey görmüyor', 'Sensör bozuldu'], dogru: 1, aciklama: 'Doğru! 255 = hiçbir şey yok.' },
+      { metin: 'Hangisi robota en yakın?', secenek: ['80 cm', '25 cm', '8 cm'], dogru: 2, aciklama: 'Doğru! En küçük sayı en yakın demek.' }
+    ]
   },
   {
     id: 5, katman: 1, tur: 'sensor', tipler: [32], olcer: 'jiro', sifirla: true, baslik: 'Jiroskop: dönme ölçer', resim: R.jiro,
@@ -551,12 +656,16 @@ const DERSLER = [
       ['İpucu', 'Robotu açarken ve sensörü takarken kıpırdatma, yoksa sayılar yavaş yavaş kayabilir.'],
       ['Nerede kullanılır?', 'Robotun tam 90° dönmesi, düz bir çizgide gitmesi.']
     ],
+    ilginc: 'Telefonu eğerek oynadığın yarış oyunları, telefonun içindeki jiroskop gibi algılayıcılar sayesinde çalışır.',
     gorev: { metin: 'Önce “Sıfırla”ya bas, sonra sensörü (ya da robotu) masada çeyrek tur, yani 90° döndür.', kontrol: (v, d) => {
       d.max = Math.max(d.max || 0, Math.abs(v));
       return { oran: Math.min(1, d.max / 85), yazi: `${Math.round(v)}° döndü (hedef 90°)` };
     } },
-    soru: { metin: 'Robot tam bir tur dönerse jiroskop kaç derece gösterir?', secenek: ['360°', '90°', '100°'], dogru: 0,
-      aciklama: 'Doğru! Tam tur 360 derecedir.' }
+    sorular: [
+      { metin: 'Robot tam bir tur dönerse jiroskop kaç derece gösterir?', secenek: ['360°', '90°', '100°'], dogru: 0, aciklama: 'Doğru! Tam tur 360 derecedir.' },
+      { metin: 'Robot bir köşede sağa döndü. Jiroskop yaklaşık kaç gösterir?', secenek: ['10°', '90°', '360°'], dogru: 1, aciklama: 'Doğru! Köşe dönüşü 90°.' },
+      { metin: 'Yarım tur kaç derecedir?', secenek: ['90°', '50°', '180°'], dogru: 2, aciklama: 'Doğru! 360’ın yarısı 180.' }
+    ]
   },
   {
     id: 6, katman: 1, tur: 'sensor', tipler: [7, 8], olcer: 'motor', sifirla: true, baslik: 'Motorun gizli ölçüsü', resim: R.motor,
@@ -566,12 +675,16 @@ const DERSLER = [
       ['Ölçüsü nedir?', 'Derece (°). Tekerlek bir tam tur dönerse 360°, iki tur dönerse 720°.'],
       ['Neden önemli?', 'Robota “2 tur ileri git” dersen motor kendi dönüşünü sayar ve tam yerinde durur.']
     ],
+    ilginc: 'EV3 tekerleğinin çevresi yaklaşık 17,5 cm. Yani tekerlek 1 tur dönünce robot da yaklaşık 17,5 cm ilerler!',
     gorev: { metin: 'Önce “Sıfırla”ya bas, sonra motorun tekerleğini elinle tam 1 tur çevir.', kontrol: (v, d) => {
       d.max = Math.max(d.max || 0, Math.abs(v));
       return { oran: Math.min(1, d.max / 350), yazi: `${Math.round(v)}° döndü (hedef 360°)` };
     } },
-    soru: { metin: 'Tekerlek 2 tam tur dönerse kaç derece olur?', secenek: ['360°', '720°', '200°'], dogru: 1,
-      aciklama: 'Doğru! 360 + 360 = 720 derece.' }
+    sorular: [
+      { metin: 'Tekerlek 2 tam tur dönerse kaç derece olur?', secenek: ['360°', '720°', '200°'], dogru: 1, aciklama: 'Doğru! 360 + 360 = 720 derece.' },
+      { metin: 'Tekerlek yarım tur dönerse motor kaç derece sayar?', secenek: ['180°', '360°', '90°'], dogru: 0, aciklama: 'Doğru! Yarım tur 180°.' },
+      { metin: 'Motorun kendi dönüşünü ölçmesi ne işe yarar?', secenek: ['Daha çok ses çıkarır', 'Robot tam istediğimiz yerde durur', 'Pil çabuk biter'], dogru: 1, aciklama: 'Doğru! Ne kadar gittiğini bilir.' }
+    ]
   },
   {
     id: 7, katman: 2, tur: 'kumanda', baslik: 'Robotu sür', resim: R.kumanda,
@@ -581,31 +694,114 @@ const DERSLER = [
       ['Olduğu yerde dönmek', 'Bir tekerlek ileri, öteki geri dönerse robot olduğu yerde döner.'],
       ['Hız', 'Hız 0 ile 100 arasında bir sayıdır. 100 en hızlısı. Önce yavaş dene!']
     ],
+    ilginc: 'Tankların ve kepçelerin direksiyonu yoktur. Bir tarafı yavaşlatıp ya da geri döndürüp dönerler, tıpkı senin robotun gibi!',
     gorev: { metin: 'Robotu dört yöne de hareket ettir: ileri, geri, sola, sağa.', olay: 'yon', kontrol: (v, d) => {
       d.yonler = d.yonler || new Set(); if (v) d.yonler.add(v);
       return { oran: d.yonler.size / 4, yazi: `${d.yonler.size} / 4 yön` };
     } },
-    soru: { metin: 'Robot olduğu yerde sağa dönmek için tekerlekler ne yapmalı?', secenek: ['İkisi de ileri dönmeli', 'Sol ileri, sağ geri dönmeli', 'İkisi de durmalı'], dogru: 1,
-      aciklama: 'Doğru! Sol tekerlek ileri, sağ tekerlek geri dönünce robot sağa döner.' }
+    sorular: [
+      { metin: 'Robot olduğu yerde sağa dönmek için tekerlekler ne yapmalı?', secenek: ['İkisi de ileri dönmeli', 'Sol ileri, sağ geri dönmeli', 'İkisi de durmalı'], dogru: 1, aciklama: 'Doğru! Sol ileri, sağ geri → sağa döner.' },
+      { metin: 'Robotun düz ileri gitmesi için tekerlekler nasıl dönmeli?', secenek: ['İkisi de ileri', 'Biri ileri biri geri', 'Hiçbiri'], dogru: 0, aciklama: 'Doğru! İkisi birlikte ileri.' },
+      { metin: 'Hangisi daha hızlı?', secenek: ['Hız 30', 'Hız 100', 'İkisi aynı'], dogru: 1, aciklama: 'Doğru! 100 en hızlısı.' }
+    ]
   },
   {
-    id: 8, katman: 2, tur: 'program', baslik: 'İlk programım', resim: R.program,
+    id: 8, katman: 2, tur: 'program', baslik: 'İlk programım', resim: R.program, ornekler: true,
     giris: 'Program, robota sırayla verilen komutların listesidir. Robot listeyi yukarıdan aşağıya okur.',
     anlatim: [
       ['Sıra önemli', 'Robot komutları sırayla yapar. Blokların yerini değiştirirsen robot başka bir şey yapar.'],
       ['Tekrar', 'Aynı şeyi birkaç kez yaptırmak için tekrar sayısını değiştir. Kare için: 4 kez (ileri git + sağa dön).'],
       ['Hata ayıklama', 'Robot yanlış yaptıysa kızma! Hangi blokta yanlış gittiğini bul ve düzelt. Programcılar buna “hata ayıklama” der.']
     ],
+    ilginc: '1947’de bir bilgisayarın içinde gerçek bir güve bulunmuş. Programdaki hatalara bu yüzden de İngilizcede “bug”, yani böcek denir.',
     gorev: { metin: 'En az 3 bloktan oluşan bir program yap ve sonuna kadar çalıştır.', olay: 'program', kontrol: (v, d) => {
-      if (v >= 3) d.oldu = true;
-      return { oran: d.oldu ? 1 : 0, yazi: d.oldu ? 'Program sonuna kadar çalıştı!' : 'Henüz çalıştırılmadı' };
+      if (v && v.n >= 3) d.oldu = true;
+      return { oran: d.oldu ? 1 : 0, yazi: d.oldu ? 'Program sonuna kadar çalıştı!' : (v ? 'Programda en az 3 blok olmalı.' : 'Henüz çalıştırılmadı') };
     } },
-    soru: { metin: 'Kare çizmek için “ileri git + sağa dön” kaç kez tekrarlanmalı?', secenek: ['2', '4', '10'], dogru: 1,
-      aciklama: 'Doğru! Karenin 4 kenarı ve 4 köşesi var.' }
+    sorular: [
+      { metin: 'Kare çizmek için “ileri git + sağa dön” kaç kez tekrarlanmalı?', secenek: ['2', '4', '10'], dogru: 1, aciklama: 'Doğru! Karenin 4 kenarı ve 4 köşesi var.' },
+      { metin: 'Robot programı hangi sırayla okur?', secenek: ['Aşağıdan yukarıya', 'Karışık', 'Yukarıdan aşağıya'], dogru: 2, aciklama: 'Doğru! Yukarıdan aşağıya, sırayla.' },
+      { metin: 'Programdaki hatayı bulup düzeltmeye ne denir?', secenek: ['Hata ayıklama', 'Hata saklama', 'Hata çizme'], dogru: 0, aciklama: 'Doğru! Programcılar bunu her gün yapar.' }
+    ]
   },
-  { id: 9, katman: 3, tur: 'yakinda', baslik: 'Engel görünce dur' },
-  { id: 10, katman: 3, tur: 'yakinda', baslik: 'Renge göre davran' },
-  { id: 11, katman: 3, tur: 'yakinda', baslik: 'Çizgi izleyen robot' }
+  {
+    id: 9, katman: 3, tur: 'program', sahne: 'engel', baslik: 'Engel görünce dur', resim: R.engel,
+    bloklar: ['ileri', 'geri', 'sol', 'sag', 'bip', 'bekle', 'engel'],
+    baslangic: { adimlar: [{ t: 'ileri', n: 5 }], tekrar: 1 },
+    giris: 'Şimdi robot kendi kendine karar verecek! Mesafe sensörüne bakıp duvara gelince duracak.',
+    anlatim: [
+      ['Sensör + program', 'Şimdiye kadar robota “5 saniye git” dedik. Ama duvarın ne kadar uzakta olduğunu bilmiyorsak? Cevap: sensöre bakmak!'],
+      ['“...e kadar” bloğu', 'Pembe “Engel görene kadar ileri git” bloğu robotu sürer ve sürekli mesafeye bakar. Mesafe senin yazdığın sayıdan az olunca durur.'],
+      ['Döngü fikri', 'Robot aynı soruyu tekrar tekrar sorar: “Engel yakın mı? Değil mi? Devam!” Buna döngü denir.'],
+      ['Gerçek robotta', 'Mesafe sensörünü robotun önüne, ileri bakacak şekilde tak.']
+    ],
+    ilginc: 'Arabalardaki park sensörleri de senin mesafe sensörün gibi ses dalgalarıyla çalışır. Duvara yaklaştıkça daha hızlı “bip bip” öter!',
+    gorev: { metin: 'Başlangıçtaki program robotu duvara çarptırıyor. Programı değiştir: robot duvara çarpmadan, duvarın yakınında dursun.', olay: 'program', kontrol: (v, d) => {
+      if (!v) return { oran: 0, yazi: 'Önce programı bir kez çalıştır, ne olduğunu gör.' };
+      if (!v.tipler.includes('engel')) return { oran: v.sim.carpti ? 0.2 : 0.3, yazi: v.sim.carpti ? 'Robot duvara çarptı! Pembe “Engel görene kadar” bloğunu dene.' : 'Pembe “Engel görene kadar” bloğunu kullanmalısın.' };
+      if (v.robot) return { oran: 1, yazi: 'Gerçek robot engel görünce durdu!' };
+      if (v.sim.carpti) return { oran: 0.5, yazi: 'Yine çarptı. Engel bloğundan önce başka bir “ileri git” var mı?' };
+      if (v.sim.mesafe > 40) return { oran: 0.7, yazi: `Duvara ${Math.round(v.sim.mesafe)} cm kala durdu. Biraz daha yaklaşsın: 40 cm’den az olsun.` };
+      return { oran: 1, yazi: `Süper! Duvara ${Math.round(v.sim.mesafe)} cm kala durdu.` };
+    } },
+    sorular: [
+      { metin: '“Engel görene kadar ileri git (15 cm)” ne zaman durur?', secenek: ['15 saniye sonra', 'Mesafe 15 cm’den az olunca', 'Hiç durmaz'], dogru: 1, aciklama: 'Doğru! Sensör 15 cm’den az ölçünce durur.' },
+      { metin: 'Robotun aynı soruyu tekrar tekrar sormasına ne denir?', secenek: ['Döngü', 'Pil', 'Tekerlek'], dogru: 0, aciklama: 'Doğru! Döngü, programcılığın en önemli fikirlerinden biri.' },
+      { metin: 'Bu görev için hangi sensör gerekir?', secenek: ['Renk sensörü', 'Jiroskop', 'Mesafe sensörü'], dogru: 2, aciklama: 'Doğru! Duvarın uzaklığını o ölçer.' }
+    ]
+  },
+  {
+    id: 10, katman: 3, tur: 'program', sahne: 'renk', baslik: 'Renge göre davran', resim: R.renkYol,
+    bloklar: ['ileri', 'geri', 'sol', 'sag', 'bip', 'sarki', 'bekle', 'renkGit'],
+    baslangic: { adimlar: [{ t: 'renkGit', n: 0, r: 3 }, { t: 'bip', n: 1 }], tekrar: 1 },
+    giris: 'Robot gördüğü renge göre ne yapacağına karar verebilir. Tıpkı trafik ışığına bakan bir sürücü gibi!',
+    anlatim: [
+      ['Renkle karar', 'Pembe “Renk görene kadar ileri git” bloğu robotu sürer ve yere bakar. Seçtiğin rengi görünce durur.'],
+      ['Diğer renkler', 'Yolda başka renkler de var. Robot sadece seçtiğin renkte durur, diğerlerinin üstünden geçip gider.'],
+      ['Gerçek robotta', 'Renk sensörünü robotun önüne, yere bakacak şekilde ve yerden yaklaşık 1 cm yukarıda tak. Yere renkli kağıtlar koy.']
+    ],
+    ilginc: 'Fabrikalarda renk sensörlü makineler ürünleri renklerine göre ayırır. Örneğin kırmızı şekerleri bir kutuya, yeşilleri başka bir kutuya koyar.',
+    gorev: { metin: 'Robot şimdi yeşilde duruyor. Programı değiştir: robot kırmızı kareye kadar gitsin ve orada dursun.', olay: 'program', kontrol: (v, d) => {
+      if (!v) return { oran: 0, yazi: 'Önce programı bir kez çalıştır, robot nerede duruyor?' };
+      const bloklar = v.adimlar.filter(a => a.t === 'renkGit');
+      if (!bloklar.length) return { oran: 0.2, yazi: 'Pembe “Renk görene kadar” bloğunu kullanmalısın.' };
+      if (v.robot && bloklar.some(a => +a.r === 5)) return { oran: 1, yazi: 'Gerçek robot kırmızıyı buldu!' };
+      if (v.sim.renk === 5) return { oran: 1, yazi: 'Harika! Robot kırmızı karede durdu.' };
+      return { oran: 0.5, yazi: 'Robot kırmızıda durmadı. Bloktaki rengi kontrol et.' };
+    } },
+    sorular: [
+      { metin: 'Robot kırmızıyı bekliyor ama yolda önce yeşil ve mavi var. Ne yapar?', secenek: ['İlk renkte durur', 'Yeşil ve mavinin üstünden geçer, kırmızıda durur', 'Geri döner'], dogru: 1, aciklama: 'Doğru! Sadece aradığı renkte durur.' },
+      { metin: 'Renk sensörü yere ne kadar yakın olmalı?', secenek: ['Yaklaşık 1 cm', '1 metre', 'Hiç fark etmez'], dogru: 0, aciklama: 'Doğru! Yakından daha iyi görür.' },
+      { metin: 'Kırmızının renk numarası kaçtı?', secenek: ['2', '7', '5'], dogru: 2, aciklama: 'Doğru! 5 = kırmızı.' }
+    ]
+  },
+  {
+    id: 11, katman: 3, tur: 'program', sahne: 'cizgi', baslik: 'Çizgi izleyen robot', resim: R.cizgi,
+    bloklar: ['cizgi', 'bip', 'sarki', 'bekle'],
+    baslangic: { adimlar: [{ t: 'cizgi', n: 10, siyah: 'sol', beyaz: 'sol' }], tekrar: 1 },
+    giris: 'Robotların en sevilen görevi: yere çizilmiş siyah bir yolu kendi kendine takip etmek!',
+    anlatim: [
+      ['Kenarı takip et', 'Robot çizginin tam ortasında değil, kenarında gider. Renk sensörü bazen siyahı, bazen beyazı görür.'],
+      ['İki kural', 'Siyahı görünce bir yöne, beyazı görünce öbür yöne döner. Böylece çizginin kenarında zikzak yaparak ilerler.'],
+      ['Deneyerek bul', 'Kuralları değiştir ve çalıştır. Robot olduğu yerde dönüp duruyorsa kurallar hatalı. Pistte ilerliyorsa buldun!'],
+      ['Gerçek robotta', 'Beyaz bir zemine siyah elektrik bandıyla büyük bir oval çiz. Renk sensörü önde, yere bakacak şekilde olsun.']
+    ],
+    ilginc: 'Bazı fabrika ve depolarda, yerdeki çizgileri izleyerek yük taşıyan gerçek robotlar var. Senin robotunla aynı fikirle çalışırlar!',
+    gorev: { metin: 'Kuralları doğru seç: robot en az 8 saniye boyunca çizgiyi takip etsin.', olay: 'program', kontrol: (v, d) => {
+      if (!v) return { oran: 0, yazi: 'Önce programı olduğu gibi bir kez çalıştır. Robot ne yapıyor?' };
+      if (!v.tipler.includes('cizgi')) return { oran: 0.1, yazi: '“Çizgiyi izle” bloğunu kullanmalısın.' };
+      if (!v.kurallarFarkli) return { oran: 0.3, yazi: 'İki kural aynı yöne! Robot hep aynı yöne dönüyor. Birini değiştir.' };
+      if (v.cizgiSure < 8) return { oran: 0.6, yazi: 'Kurallar doğru! Şimdi süreyi en az 8 saniye yap.' };
+      if (!v.robot && v.cizgiOran < 0.6) return { oran: 0.7, yazi: 'Robot çizgiden kaçtı. Hızı biraz düşürüp tekrar dene.' };
+      return { oran: 1, yazi: 'Tebrikler! Robotun çizgiyi takip etti.' };
+    } },
+    sorular: [
+      { metin: 'İki kural da “sola dön” olursa ne olur?', secenek: ['Çizgiyi mükemmel izler', 'Olduğu yerde dönüp durur', 'Uçar'], dogru: 1, aciklama: 'Doğru! Hep aynı yöne döner.' },
+      { metin: 'Siyahı görünce sola dönüyorsa, beyazı görünce ne yapmalı?', secenek: ['Sağa dönmeli', 'Sola dönmeli', 'Durmalı'], dogru: 0, aciklama: 'Doğru! Zıt yöne dönmeli.' },
+      { metin: 'Çizgi izleyen robot hangi sensörü kullanır?', secenek: ['Mesafe sensörü', 'Renk sensörü', 'Jiroskop'], dogru: 1, aciklama: 'Doğru! Siyah ile beyazı o ayırt eder.' }
+    ]
+  },
+  { id: 12, katman: 3, tur: 'yakinda', baslik: 'Serbest proje: kendi robotunu tasarla' }
 ];
 
 /* ---- js/olcer.js ---- */
@@ -748,55 +944,72 @@ function kumandaKur(el, { sur, nota, bildir }) {
 }
 
 /* ---- js/program.js ---- */
-// Blok programlama: renkli bloklarla sıra kur, tekrar et, çalıştır
+// Blok programlama: renkli bloklarla sıra kur, tekrar et, çalıştır.
+// Sensörlü bloklar ctx.sensor(tur) ile ölçer: robot bağlıysa gerçek sensör, değilse ekrandaki robot.
+
 
 
 const BLOK = {
-  ileri: { ad: 'İleri git', birim: 'sn', def: 1, max: 30, renk: '#0055bf', simge: '↑' },
-  geri:  { ad: 'Geri git',  birim: 'sn', def: 1, max: 30, renk: '#0055bf', simge: '↓' },
-  sol:   { ad: 'Sola dön',  birim: '°',  def: 90, max: 720, renk: '#13a05a', simge: '↺' },
-  sag:   { ad: 'Sağa dön',  birim: '°',  def: 90, max: 720, renk: '#13a05a', simge: '↻' },
-  bip:   { ad: 'Bip sesi',  birim: 'kez', def: 1, max: 10, renk: '#8a3fc4', simge: '♪' },
-  sarki: { ad: 'Şarkı çal', birim: '',   def: 0, max: 0, renk: '#8a3fc4', simge: '♫' },
-  bekle: { ad: 'Bekle',     birim: 'sn', def: 1, max: 30, renk: '#f07d00', simge: '⏱' }
+  ileri:  { ad: 'İleri git', birim: 'sn', def: 1, max: 30, renk: '#0055bf', simge: '↑' },
+  geri:   { ad: 'Geri git',  birim: 'sn', def: 1, max: 30, renk: '#0055bf', simge: '↓' },
+  sol:    { ad: 'Sola dön',  birim: '°',  def: 90, max: 720, renk: '#13a05a', simge: '↺' },
+  sag:    { ad: 'Sağa dön',  birim: '°',  def: 90, max: 720, renk: '#13a05a', simge: '↻' },
+  bip:    { ad: 'Bip sesi',  birim: 'kez', def: 1, max: 10, renk: '#8a3fc4', simge: '♪' },
+  sarki:  { ad: 'Şarkı çal', birim: '',   def: 0, max: 0, renk: '#8a3fc4', simge: '♫' },
+  bekle:  { ad: 'Bekle',     birim: 'sn', def: 1, max: 30, renk: '#f07d00', simge: '⏱' },
+  // Sensörlü bloklar
+  engel:  { ad: 'Engel görene kadar ileri git', birim: 'cm', def: 15, max: 100, renk: '#c2185b', simge: '◉', sensor: true },
+  renkGit:{ ad: 'Renk görene kadar ileri git', birim: '', def: 0, max: 0, renk: '#c2185b', simge: '◉', sensor: true, renkSec: true },
+  cizgi:  { ad: 'Çizgiyi izle', birim: 'sn', def: 10, max: 60, renk: '#c2185b', simge: '◉', sensor: true, kural: true }
 };
+const TEMEL = ['ileri', 'geri', 'sol', 'sag', 'bip', 'sarki', 'bekle'];
 const ORNEK = {
-  kare:   { adimlar: [{ t: 'ileri', n: 1 }, { t: 'sag', n: 90 }], tekrar: 4 },
-  yildiz: { adimlar: [{ t: 'ileri', n: 1.5 }, { t: 'sag', n: 144 }], tekrar: 5 },
-  dans:   { adimlar: [{ t: 'sol', n: 180 }, { t: 'sag', n: 180 }, { t: 'bip', n: 2 }, { t: 'ileri', n: 0.5 }, { t: 'geri', n: 0.5 }, { t: 'sarki', n: 0 }], tekrar: 2 }
+  kare:   { ad: 'Kare çiz', adimlar: [{ t: 'ileri', n: 1 }, { t: 'sag', n: 90 }], tekrar: 4 },
+  yildiz: { ad: 'Yıldız çiz', adimlar: [{ t: 'ileri', n: 1.5 }, { t: 'sag', n: 144 }], tekrar: 5 },
+  dans:   { ad: 'Dans et', adimlar: [{ t: 'sol', n: 180 }, { t: 'sag', n: 180 }, { t: 'bip', n: 2 }, { t: 'ileri', n: 0.5 }, { t: 'geri', n: 0.5 }, { t: 'sarki', n: 0 }], tekrar: 2 }
 };
+const yeniAdim = t => ({ t, n: BLOK[t].def, ...(BLOK[t].renkSec ? { r: 5 } : {}), ...(BLOK[t].kural ? { siyah: 'sol', beyaz: 'sol' } : {}) });
+const kopya = o => JSON.parse(JSON.stringify(o));
 
-function programKur(el, { sur, nota, bildir, sim }) {
-  const prog = yukle('robotum-program', { adimlar: [{ t: 'ileri', n: 1 }, { t: 'sag', n: 90 }], tekrar: 4 });
+function programKur(el, ctx) {
+  const { sur, nota, bildir, sim } = ctx;
+  const bloklar = ctx.bloklar || TEMEL;
+  const anahtar = ctx.anahtar || 'robotum-program';
+  const baslangic = ctx.baslangic || { adimlar: [{ t: 'ileri', n: 1 }, { t: 'sag', n: 90 }], tekrar: 4 };
+  const prog = yukle(anahtar, kopya(baslangic));
   el.innerHTML = `
     <p class="ipucu">Bir bloğa dokun, listeye eklensin. Sonra “Çalıştır”a bas.</p>
-    <div class="palet">${Object.entries(BLOK).map(([k, b]) => `<button data-ekle="${k}" style="background:${b.renk}">${b.simge} ${b.ad}</button>`).join('')}</div>
+    <div class="palet">${bloklar.map(k => { const b = BLOK[k]; return `<button data-ekle="${k}" style="background:${b.renk}">${b.simge} ${b.ad}</button>`; }).join('')}</div>
     <ol class="liste"></ol>
     <div class="calistir">
       <label>Kaç kez tekrarlasın? <input type="number" class="tekrar" min="1" max="20"></label>
-      <button class="cal">▶ Çalıştır</button><button class="durdur" disabled>Durdur</button><button class="temizle">Hepsini sil</button>
+      <button class="cal">▶ Çalıştır</button><button class="durdur" disabled>Durdur</button>
+      <button class="basa">Başa al</button><button class="temizle">Hepsini sil</button>
     </div>
-    <div class="ornekler"><b>Hazır örnekler:</b><button data-ornek="kare">Kare çiz</button><button data-ornek="yildiz">Yıldız çiz</button><button data-ornek="dans">Dans et</button></div>`;
+    ${ctx.ornekler ? `<div class="ornekler"><b>Hazır örnekler:</b>${Object.entries(ORNEK).map(([k, o]) => `<button data-ornek="${k}">${o.ad}</button>`).join('')}</div>` : ''}`;
   const liste = el.querySelector('.liste'), tekrar = el.querySelector('.tekrar');
   let calisan = null;
 
+  const yonSec = (i, alan, deger, etiket) => `<label class="kural">${etiket} <select data-i="${i}" data-alan="${alan}"><option value="sol"${deger === 'sol' ? ' selected' : ''}>sola dön</option><option value="sag"${deger === 'sag' ? ' selected' : ''}>sağa dön</option></select></label>`;
   function ciz() {
     liste.innerHTML = !prog.adimlar.length ? '<li class="bos">Henüz blok yok. Yukarıdan bir blok seç.</li>'
       : prog.adimlar.map((s, i) => {
         const b = BLOK[s.t];
-        const giris = b.birim ? `<input type="number" data-i="${i}" min="0" max="${b.max}" step="${b.birim === 'sn' ? 0.5 : b.birim === '°' ? 15 : 1}" value="${s.n}" aria-label="${b.ad} değeri"> ${b.birim}` : '';
-        return `<li style="background:${b.renk}"><span class="ad">${b.simge} ${b.ad}</span>${giris}
-          <button class="kucuk" data-yukari="${i}" aria-label="Yukarı taşı">▲</button><button class="kucuk" data-asagi="${i}" aria-label="Aşağı taşı">▼</button><button class="kucuk" data-sil="${i}" aria-label="Sil">✕</button></li>`;
+        let giris = b.birim ? `<input type="number" data-i="${i}" data-alan="n" min="0" max="${b.max}" step="${b.birim === 'sn' ? 0.5 : b.birim === '°' ? 15 : b.birim === 'cm' ? 5 : 1}" value="${s.n}" aria-label="${b.ad} değeri"> ${b.birim}` : '';
+        if (b.renkSec) giris += `<select data-i="${i}" data-alan="r" aria-label="Renk">${RENKLER.map((r, k) => k ? `<option value="${k}"${+s.r === k ? ' selected' : ''}>${r[0]}</option>` : '').join('')}</select>`;
+        if (b.kural) giris += `<span class="kurallar">${yonSec(i, 'siyah', s.siyah, 'Siyahı görünce')}${yonSec(i, 'beyaz', s.beyaz, 'Beyazı görünce')}</span>`;
+        return `<li style="background:${b.renk}"><span class="ad">${b.simge} ${esc(b.ad)}</span>${giris}
+          <span class="tasi"><button class="kucuk" data-yukari="${i}" aria-label="Yukarı taşı">▲</button><button class="kucuk" data-asagi="${i}" aria-label="Aşağı taşı">▼</button><button class="kucuk" data-sil="${i}" aria-label="Sil">✕</button></span></li>`;
       }).join('');
     tekrar.value = prog.tekrar;
-    kaydet('robotum-program', prog);
+    kaydet(anahtar, prog);
   }
   ciz();
 
   el.querySelector('.palet').onclick = e => {
     const b = e.target.closest('[data-ekle]'); if (!b || calisan) return;
     if (prog.adimlar.length >= 40) return mesaj('En fazla 40 blok eklenebilir.');
-    prog.adimlar.push({ t: b.dataset.ekle, n: BLOK[b.dataset.ekle].def }); ciz();
+    prog.adimlar.push(yeniAdim(b.dataset.ekle)); ciz();
   };
   liste.onclick = e => {
     const b = e.target.closest('button'); if (!b || calisan) return;
@@ -808,19 +1021,34 @@ function programKur(el, { sur, nota, bildir, sim }) {
   };
   liste.onchange = e => {
     const g = e.target; if (g.dataset.i == null) return;
-    const s = prog.adimlar[+g.dataset.i];
-    s.n = Math.max(0, Math.min(BLOK[s.t].max, parseFloat(g.value) || 0)); g.value = s.n; kaydet('robotum-program', prog);
+    const s = prog.adimlar[+g.dataset.i], alan = g.dataset.alan;
+    if (alan === 'n') { s.n = Math.max(0, Math.min(BLOK[s.t].max, parseFloat(g.value) || 0)); g.value = s.n; }
+    else if (alan === 'r') s.r = +g.value;
+    else s[alan] = g.value;
+    kaydet(anahtar, prog);
   };
   tekrar.onchange = () => { prog.tekrar = Math.max(1, Math.min(20, parseInt(tekrar.value) || 1)); ciz(); };
   el.querySelector('.temizle').onclick = () => { if (calisan) return; prog.adimlar = []; prog.tekrar = 1; ciz(); };
+  el.querySelector('.basa').onclick = () => { if (calisan) return; Object.assign(prog, kopya(baslangic)); ciz(); if (sim) sim.ortala(); };
   el.querySelectorAll('[data-ornek]').forEach(b => b.onclick = () => {
     if (calisan) return;
     const o = ORNEK[b.dataset.ornek];
-    prog.adimlar = o.adimlar.map(s => ({ ...s })); prog.tekrar = o.tekrar; ciz();
+    prog.adimlar = kopya(o.adimlar); prog.tekrar = o.tekrar; ciz();
     if (sim) sim.sil();
   });
 
   const vurgula = i => liste.querySelectorAll('li').forEach((li, k) => li.classList.toggle('simdi', k === i));
+  const bilgi = { cizgiSure: 0, cizgiOran: 0, kurallarFarkli: false };
+
+  // Koşul sağlanana kadar ileri git (en çok 30 sn)
+  async function kadarGit(kosul, tok) {
+    const h = ayar.hiz, t0 = performance.now();
+    sur(h, h);
+    while (!tok.dur && performance.now() - t0 < 30000) {
+      if (kosul(await ctx.sensor())) break;
+      await bekle(20, tok);
+    }
+  }
   async function adim(s, tok) {
     const h = ayar.hiz;
     switch (s.t) {
@@ -831,6 +1059,22 @@ function programKur(el, { sur, nota, bildir, sim }) {
       case 'bip': for (let k = 0; k < s.n && !tok.dur; k++) { nota(880, 200); await bekle(350, tok); } break;
       case 'sarki': await sesCal('sarki', nota, tok); break;
       case 'bekle': sur(0, 0); await bekle(s.n * 1000, tok); break;
+      case 'engel': ctx.sensor = () => ctx.oku('mesafe'); await kadarGit(v => v < s.n, tok); break;
+      case 'renkGit': ctx.sensor = () => ctx.oku('renk'); await kadarGit(v => Math.round(v) === +s.r, tok); break;
+      case 'cizgi': {
+        const hiz = Math.min(ayar.hiz, 40), t0 = performance.now();
+        const don = y => y === 'sol' ? [hiz * 0.15, hiz] : [hiz, hiz * 0.15];
+        if (sim) sim.izlemeBasla();
+        while (!tok.dur && performance.now() - t0 < s.n * 1000) {
+          const siyah = Math.round(await ctx.oku('renk')) === 1;
+          sur(...don(siyah ? s.siyah : s.beyaz));
+          await bekle(20, tok);
+        }
+        bilgi.cizgiSure = (performance.now() - t0) / 1000;
+        bilgi.cizgiOran = sim ? sim.izlemeBitir() : 0;
+        bilgi.kurallarFarkli = s.siyah !== s.beyaz;
+        break;
+      }
     }
     sur(0, 0); await bekle(150, tok);
   }
@@ -839,10 +1083,12 @@ function programKur(el, { sur, nota, bildir, sim }) {
     if (calisan || !prog.adimlar.length) return;
     const tok = calisan = { dur: false };
     cal.disabled = true; durdur.disabled = false;
+    if (ctx.sahneli && sim) sim.ortala();
+    Object.assign(bilgi, { cizgiSure: 0, cizgiOran: 0, kurallarFarkli: false });
     try {
       for (let k = 0; k < prog.tekrar && !tok.dur; k++)
         for (let i = 0; i < prog.adimlar.length && !tok.dur; i++) { vurgula(i); await adim(prog.adimlar[i], tok); }
-      if (!tok.dur) bildir('program', prog.adimlar.length);
+      if (!tok.dur) bildir('program', { n: prog.adimlar.length, tipler: prog.adimlar.map(a => a.t), adimlar: kopya(prog.adimlar), ...bilgi });
     } finally {
       sur(0, 0); vurgula(-1); calisan = null; cal.disabled = false; durdur.disabled = true;
     }
@@ -943,12 +1189,14 @@ function dersSayfasi(ders) {
       <div class="ders-izgara">
         <div class="anlatim">
           ${ders.anlatim.map(([b, t]) => `<section class="bilgi"><h3>${esc(b)}</h3><p>${esc(t)}</p></section>`).join('')}
+          ${ders.ilginc ? `<section class="ilginc"><h3>Biliyor muydun?</h3><p>${esc(ders.ilginc)}</p></section>` : ''}
         </div>
         <div class="calisma">
           <section class="kart canli"><h2>${calismaBaslik}</h2><div class="alan"></div></section>
           <section class="kart gorev"><h2>Görev</h2><p>${esc(ders.gorev.metin)}</p><div class="cubuk"><i></i></div><p class="gorev-yazi">Başlamadı</p></section>
-          <section class="kart soru"><h2>Soru</h2><p>${esc(ders.soru.metin)}</p>
-            <div class="secenekler">${ders.soru.secenek.map((s, i) => `<button data-i="${i}">${esc(s)}</button>`).join('')}</div><p class="cevap" role="status"></p></section>
+          <section class="kart soru"><h2>Sorular <small class="soru-sayac"></small></h2>
+            ${ders.sorular.map((q, k) => `<div class="soru-blok" data-k="${k}"><p class="soru-metin"><b>${k + 1}.</b> ${esc(q.metin)}</p>
+            <div class="secenekler">${q.secenek.map((s, i) => `<button data-i="${i}">${esc(s)}</button>`).join('')}</div><p class="cevap" role="status"></p></div>`).join('')}</section>
           <section class="kart bitti" hidden><h2>Tebrikler!</h2><p>Bu dersi tamamladın.</p>
             ${sonraki && sonraki.tur !== 'yakinda' ? `<a class="buyuk-dugme" href="#ders-${sonraki.id}">Sonraki ders: ${esc(sonraki.baslik)} →</a>` : `<a class="buyuk-dugme" href="#ana">Ders haritasına dön →</a>`}</section>
         </div>
@@ -970,15 +1218,29 @@ function dersSayfasi(ders) {
   gorevGuncelle.sifirla = () => { for (const k in durum) delete durum[k]; };
   if (gorevBitti) { cubuk.style.width = '100%'; gorevYazi.textContent = 'Bu görevi daha önce yaptın.'; }
 
-  // Soru
-  $('.secenekler').onclick = e => {
-    const b = e.target.closest('button'); if (!b || soruBitti) return;
-    const dogru = +b.dataset.i === ders.soru.dogru;
-    b.classList.add(dogru ? 'dogru' : 'yanlis');
-    $('.cevap').textContent = dogru ? ders.soru.aciklama : 'Olmadı, bir daha dene! Yukarıdaki bilgileri tekrar okuyabilirsin.';
-    if (dogru) { soruBitti = true; tamamla(); }
+  // Sorular: hepsi doğru cevaplanınca soru kısmı biter
+  const cozulen = new Set();
+  const sayac = () => { $('.soru-sayac').textContent = `${cozulen.size} / ${ders.sorular.length}`; };
+  const coz = k => {
+    const q = ders.sorular[k], blok = $(`.soru-blok[data-k="${k}"]`);
+    cozulen.add(k); blok.classList.add('cozuldu');
+    blok.querySelector(`[data-i="${q.dogru}"]`).classList.add('dogru');
+    blok.querySelector('.cevap').textContent = q.aciklama;
   };
-  if (soruBitti) { $(`.secenekler [data-i="${ders.soru.dogru}"]`).classList.add('dogru'); $('.cevap').textContent = ders.soru.aciklama; }
+  $('.soru').onclick = e => {
+    const b = e.target.closest('.secenekler button'); if (!b) return;
+    const k = +b.closest('.soru-blok').dataset.k, q = ders.sorular[k];
+    if (cozulen.has(k)) return;
+    if (+b.dataset.i === q.dogru) {
+      coz(k); sayac(); ev3.nota(988, 120);
+      if (cozulen.size === ders.sorular.length) { soruBitti = true; tamamla(); }
+    } else {
+      b.classList.remove('yanlis'); void b.offsetWidth; b.classList.add('yanlis');
+      b.closest('.soru-blok').querySelector('.cevap').textContent = 'Olmadı, bir daha dene! Bilgi kartlarını tekrar okuyabilirsin.';
+    }
+  };
+  if (soruBitti) ders.sorular.forEach((_, k) => coz(k));
+  sayac();
 
   function tamamla() {
     if (!(gorevBitti && soruBitti)) return;
@@ -1069,18 +1331,65 @@ function sensorAlani(alan, ders, gorev) {
 
 /* Kumanda ve program dersleri: ekrandaki robot + gerçek robot */
 function hareketAlani(alan, ders, gorev) {
+  const sahneli = !!ders.sahne;
   alan.innerHTML = `<canvas class="sahne" aria-label="Ekrandaki robot ve çizdiği yol"></canvas>
-    <div class="sahne-alt"><button class="ortala">Robotu ortaya al</button><button class="sil">Çizgiyi sil</button>
+    ${sahneli ? '<p class="sensor-oku" aria-live="polite"></p>' : ''}
+    <div class="sahne-alt"><button class="ortala">${sahneli ? 'Robotu başa al' : 'Robotu ortaya al'}</button><button class="sil">Çizgiyi sil</button>
     <label><input type="checkbox" class="kalem" checked> Kalem</label></div><div class="arac"></div>`;
-  const sim = simKur(alan.querySelector('canvas'));
+  const sim = simKur(alan.querySelector('canvas'), ders.sahne || 'bos');
   alan.querySelector('.ortala').onclick = () => sim.ortala();
   alan.querySelector('.sil').onclick = () => sim.sil();
   alan.querySelector('.kalem').onchange = e => sim.kalem(e.target.checked);
   const sur = (l, r) => { sim.sur(l, r); ev3.sur(l, r); };
   const nota = (f, m) => ev3.nota(f, m);
-  const bildir = (olay, v) => { if (olay === ders.gorev.olay) gorev(v); };
-  const arac = (ders.tur === 'kumanda' ? kumandaKur : programKur)(alan.querySelector('.arac'), { sur, nota, bildir, sim });
-  temizle = () => { arac.kapat(); sim.kapat(); };
+
+  // Sensör okuma: robot bağlı ve sensör takılıysa gerçek değer, değilse ekrandaki robottan
+  const TIPLER = { mesafe: [30], renk: [29], dokunma: [16] };
+  const bulunan = {};
+  let gercekMi = false;
+  async function oku(tur) {
+    if (ev3.bagli) {
+      const b = bulunan[tur];
+      if (!b || (b.yok && performance.now() - b.zaman > 3000)) {
+        const r = await ev3.bul(TIPLER[tur]);
+        bulunan[tur] = r ? r : { yok: true, zaman: performance.now() };
+      }
+      const c = bulunan[tur];
+      if (c && !c.yok) {
+        const v = await ev3.degerOku(c.port, c.tip);
+        if (v !== null) { gercekMi = true; return v; }
+        delete bulunan[tur];
+      }
+    }
+    gercekMi = false;
+    return sim.sensor(tur);
+  }
+  const bildir = (olay, v) => {
+    if (olay !== ders.gorev.olay) return;
+    if (v && typeof v === 'object') v = { ...v, sim: sim.durum(), robot: gercekMi };
+    gorev(v);
+  };
+  const arac = (ders.tur === 'kumanda' ? kumandaKur : programKur)(alan.querySelector('.arac'), {
+    sur, nota, bildir, sim, oku, sahneli,
+    bloklar: ders.bloklar, baslangic: ders.baslangic, ornekler: ders.ornekler,
+    anahtar: ders.id === 8 ? 'robotum-program' : 'robotum-program-' + ders.id
+  });
+
+  // Sahnede ekrandaki robotun sensörünü canlı göster
+  let calis = true;
+  if (sahneli) {
+    const yazi = alan.querySelector('.sensor-oku');
+    const RENK_AD = ['Renk yok', 'Siyah', 'Mavi', 'Yeşil', 'Sarı', 'Kırmızı', 'Beyaz', 'Kahverengi'];
+    (async () => {
+      while (calis) {
+        const d = sim.durum();
+        yazi.textContent = ders.sahne === 'engel' ? `Ekrandaki mesafe sensörü: ${Math.round(d.mesafe)} cm`
+          : `Ekrandaki renk sensörü: ${RENK_AD[d.renk]} (${d.renk})`;
+        await bekle(150);
+      }
+    })();
+  }
+  temizle = () => { calis = false; arac.kapat(); sim.kapat(); };
 }
 
 /* ---------- Ayarlar ---------- */
@@ -1122,6 +1431,11 @@ function ayarSayfasi() {
 }
 
 git();
+
+// Uygulama olarak kurulabilmesi ve internetsiz çalışması için
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service worker kurulamadı', e));
+}
 
 })();
 </script>

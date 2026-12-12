@@ -21,7 +21,7 @@ css = (KOK / 'css' / 'stil.css').read_text(encoding='utf-8')
 ikon = 'data:image/svg+xml;base64,' + base64.b64encode((KOK / 'ikon.svg').read_bytes()).decode()
 
 html = (KOK / 'index.html').read_text(encoding='utf-8')
-html = html.replace('<link rel="manifest" href="manifest.json">\n', '')
+html = html.replace('<link rel="manifest" href="manifest.json">\n', '').replace('<link rel="apple-touch-icon" href="ikonlar/ikon-192.png">\n', '')
 html = html.replace('<link rel="stylesheet" href="css/stil.css">', f'<style>\n{css}</style>')
 html = html.replace('ikon.svg', ikon)
 betik = betik.replace('</script', '<\\/script')

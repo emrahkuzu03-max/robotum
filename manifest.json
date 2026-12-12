@@ -1,9 +1,18 @@
 {
+  "id": "./",
   "name": "Robotum – EV3 Robot Okulu",
   "short_name": "Robotum",
+  "description": "LEGO Mindstorms EV3 için Türkçe, ders ders ilerleyen robot okulu.",
+  "lang": "tr",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#ffffff",
+  "orientation": "any",
+  "background_color": "#ffcf00",
   "theme_color": "#ffcf00",
-  "icons": [{ "src": "ikon.svg", "sizes": "any", "type": "image/svg+xml" }]
+  "icons": [
+    { "src": "ikonlar/ikon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "ikonlar/ikon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "ikonlar/ikon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
 }

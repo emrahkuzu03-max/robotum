@@ -16,6 +16,12 @@ LEGO® MINDSTORMS® EV3 için **Türkçe**, ders ders ilerleyen bir robot okulu.
 python3 araclar/tek-dosya.py
 ```
 
+## Uygulama olarak kurma
+
+Android tablette Chrome ile siteyi açın, menüden **Uygulamayı yükle** deyin. Robotum kendi simgesiyle uygulama çekmecesine gelir, adres çubuğu olmadan açılır ve internetsiz de çalışır.
+
+Google Family Link ile Chrome’u yalnızca bu siteye izin verecek şekilde kısıtlayabilirsiniz: Chrome → Siteler → Yalnızca onaylı siteler → `emrahkuzu03-max.github.io`.
+
 ## Robota bağlanma
 
 **Bluetooth (tablet ve bilgisayar)**
@@ -34,9 +40,9 @@ EV3’ün üstündeki PC yuvasından bilgisayara takın, “USB ile bağlan”a 
 |---|---|
 | 1. Robotu tanıyalım | Tuğla, dokunma, renk, mesafe, jiroskop, motorun ölçüsü |
 | 2. Robotu hareket ettirelim | Kumanda, ilk program |
-| 3. Düşünen robot | Yakında: engel görünce dur, renge göre davran, çizgi izleme |
+| 3. Düşünen robot | Engel görünce dur, renge göre davran, çizgi izleyen robot |
 
-Her derste: kısa anlatım, canlı ölçüm (robot yoksa deneme modu), bir görev ve bir soru var. Görev + soru bitince sonraki ders açılır. Ayarlar sayfasından ebeveyn tüm dersleri açabilir.
+Her derste: kısa anlatım, “Biliyor muydun?” kartı, canlı ölçüm ya da ekrandaki robot (robot yoksa deneme modu), bir görev ve 3 soru var. Görev + soru bitince sonraki ders açılır. Ayarlar sayfasından ebeveyn tüm dersleri açabilir.
 
 ## Dosyalar
 
@@ -49,7 +55,9 @@ js/olcer.js       Canlı ölçüm göstergeleri ve deneme modu
 js/ev3.js         EV3 bağlantısı (USB + Bluetooth) ve komutlar
 js/sim.js         Ekrandaki robot
 js/kumanda.js     Kumanda
-js/program.js     Blok programlama
+js/program.js     Blok programlama (sensörlü bloklar dahil)
+sw.js             Çevrimdışı çalışma (service worker)
+ikonlar/          Uygulama simgeleri
 araclar/tek-dosya.py   Tek dosya sürümünü üretir
 indir/robotum.html     Tek dosya sürümü (otomatik üretilir)
 ```

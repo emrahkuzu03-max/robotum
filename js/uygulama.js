@@ -90,12 +90,14 @@ function dersSayfasi(ders) {
       <div class="ders-izgara">
         <div class="anlatim">
           ${ders.anlatim.map(([b, t]) => `<section class="bilgi"><h3>${esc(b)}</h3><p>${esc(t)}</p></section>`).join('')}
+          ${ders.ilginc ? `<section class="ilginc"><h3>Biliyor muydun?</h3><p>${esc(ders.ilginc)}</p></section>` : ''}
         </div>
         <div class="calisma">
           <section class="kart canli"><h2>${calismaBaslik}</h2><div class="alan"></div></section>
           <section class="kart gorev"><h2>Görev</h2><p>${esc(ders.gorev.metin)}</p><div class="cubuk"><i></i></div><p class="gorev-yazi">Başlamadı</p></section>
-          <section class="kart soru"><h2>Soru</h2><p>${esc(ders.soru.metin)}</p>
-            <div class="secenekler">${ders.soru.secenek.map((s, i) => `<button data-i="${i}">${esc(s)}</button>`).join('')}</div><p class="cevap" role="status"></p></section>
+          <section class="kart soru"><h2>Sorular <small class="soru-sayac"></small></h2>
+            ${ders.sorular.map((q, k) => `<div class="soru-blok" data-k="${k}"><p class="soru-metin"><b>${k + 1}.</b> ${esc(q.metin)}</p>
+            <div class="secenekler">${q.secenek.map((s, i) => `<button data-i="${i}">${esc(s)}</button>`).join('')}</div><p class="cevap" role="status"></p></div>`).join('')}</section>
           <section class="kart bitti" hidden><h2>Tebrikler!</h2><p>Bu dersi tamamladın.</p>
             ${sonraki && sonraki.tur !== 'yakinda' ? `<a class="buyuk-dugme" href="#ders-${sonraki.id}">Sonraki ders: ${esc(sonraki.baslik)} →</a>` : `<a class="buyuk-dugme" href="#ana">Ders haritasına dön →</a>`}</section>
         </div>
@@ -117,15 +119,29 @@ function dersSayfasi(ders) {
   gorevGuncelle.sifirla = () => { for (const k in durum) delete durum[k]; };
   if (gorevBitti) { cubuk.style.width = '100%'; gorevYazi.textContent = 'Bu görevi daha önce yaptın.'; }
 
-  // Soru
-  $('.secenekler').onclick = e => {
-    const b = e.target.closest('button'); if (!b || soruBitti) return;
-    const dogru = +b.dataset.i === ders.soru.dogru;
-    b.classList.add(dogru ? 'dogru' : 'yanlis');
-    $('.cevap').textContent = dogru ? ders.soru.aciklama : 'Olmadı, bir daha dene! Yukarıdaki bilgileri tekrar okuyabilirsin.';
-    if (dogru) { soruBitti = true; tamamla(); }
+  // Sorular: hepsi doğru cevaplanınca soru kısmı biter
+  const cozulen = new Set();
+  const sayac = () => { $('.soru-sayac').textContent = `${cozulen.size} / ${ders.sorular.length}`; };
+  const coz = k => {
+    const q = ders.sorular[k], blok = $(`.soru-blok[data-k="${k}"]`);
+    cozulen.add(k); blok.classList.add('cozuldu');
+    blok.querySelector(`[data-i="${q.dogru}"]`).classList.add('dogru');
+    blok.querySelector('.cevap').textContent = q.aciklama;
   };
-  if (soruBitti) { $(`.secenekler [data-i="${ders.soru.dogru}"]`).classList.add('dogru'); $('.cevap').textContent = ders.soru.aciklama; }
+  $('.soru').onclick = e => {
+    const b = e.target.closest('.secenekler button'); if (!b) return;
+    const k = +b.closest('.soru-blok').dataset.k, q = ders.sorular[k];
+    if (cozulen.has(k)) return;
+    if (+b.dataset.i === q.dogru) {
+      coz(k); sayac(); ev3.nota(988, 120);
+      if (cozulen.size === ders.sorular.length) { soruBitti = true; tamamla(); }
+    } else {
+      b.classList.remove('yanlis'); void b.offsetWidth; b.classList.add('yanlis');
+      b.closest('.soru-blok').querySelector('.cevap').textContent = 'Olmadı, bir daha dene! Bilgi kartlarını tekrar okuyabilirsin.';
+    }
+  };
+  if (soruBitti) ders.sorular.forEach((_, k) => coz(k));
+  sayac();
 
   function tamamla() {
     if (!(gorevBitti && soruBitti)) return;
@@ -216,18 +232,65 @@ function sensorAlani(alan, ders, gorev) {
 
 /* Kumanda ve program dersleri: ekrandaki robot + gerçek robot */
 function hareketAlani(alan, ders, gorev) {
+  const sahneli = !!ders.sahne;
   alan.innerHTML = `<canvas class="sahne" aria-label="Ekrandaki robot ve çizdiği yol"></canvas>
-    <div class="sahne-alt"><button class="ortala">Robotu ortaya al</button><button class="sil">Çizgiyi sil</button>
+    ${sahneli ? '<p class="sensor-oku" aria-live="polite"></p>' : ''}
+    <div class="sahne-alt"><button class="ortala">${sahneli ? 'Robotu başa al' : 'Robotu ortaya al'}</button><button class="sil">Çizgiyi sil</button>
     <label><input type="checkbox" class="kalem" checked> Kalem</label></div><div class="arac"></div>`;
-  const sim = simKur(alan.querySelector('canvas'));
+  const sim = simKur(alan.querySelector('canvas'), ders.sahne || 'bos');
   alan.querySelector('.ortala').onclick = () => sim.ortala();
   alan.querySelector('.sil').onclick = () => sim.sil();
   alan.querySelector('.kalem').onchange = e => sim.kalem(e.target.checked);
   const sur = (l, r) => { sim.sur(l, r); ev3.sur(l, r); };
   const nota = (f, m) => ev3.nota(f, m);
-  const bildir = (olay, v) => { if (olay === ders.gorev.olay) gorev(v); };
-  const arac = (ders.tur === 'kumanda' ? kumandaKur : programKur)(alan.querySelector('.arac'), { sur, nota, bildir, sim });
-  temizle = () => { arac.kapat(); sim.kapat(); };
+
+  // Sensör okuma: robot bağlı ve sensör takılıysa gerçek değer, değilse ekrandaki robottan
+  const TIPLER = { mesafe: [30], renk: [29], dokunma: [16] };
+  const bulunan = {};
+  let gercekMi = false;
+  async function oku(tur) {
+    if (ev3.bagli) {
+      const b = bulunan[tur];
+      if (!b || (b.yok && performance.now() - b.zaman > 3000)) {
+        const r = await ev3.bul(TIPLER[tur]);
+        bulunan[tur] = r ? r : { yok: true, zaman: performance.now() };
+      }
+      const c = bulunan[tur];
+      if (c && !c.yok) {
+        const v = await ev3.degerOku(c.port, c.tip);
+        if (v !== null) { gercekMi = true; return v; }
+        delete bulunan[tur];
+      }
+    }
+    gercekMi = false;
+    return sim.sensor(tur);
+  }
+  const bildir = (olay, v) => {
+    if (olay !== ders.gorev.olay) return;
+    if (v && typeof v === 'object') v = { ...v, sim: sim.durum(), robot: gercekMi };
+    gorev(v);
+  };
+  const arac = (ders.tur === 'kumanda' ? kumandaKur : programKur)(alan.querySelector('.arac'), {
+    sur, nota, bildir, sim, oku, sahneli,
+    bloklar: ders.bloklar, baslangic: ders.baslangic, ornekler: ders.ornekler,
+    anahtar: ders.id === 8 ? 'robotum-program' : 'robotum-program-' + ders.id
+  });
+
+  // Sahnede ekrandaki robotun sensörünü canlı göster
+  let calis = true;
+  if (sahneli) {
+    const yazi = alan.querySelector('.sensor-oku');
+    const RENK_AD = ['Renk yok', 'Siyah', 'Mavi', 'Yeşil', 'Sarı', 'Kırmızı', 'Beyaz', 'Kahverengi'];
+    (async () => {
+      while (calis) {
+        const d = sim.durum();
+        yazi.textContent = ders.sahne === 'engel' ? `Ekrandaki mesafe sensörü: ${Math.round(d.mesafe)} cm`
+          : `Ekrandaki renk sensörü: ${RENK_AD[d.renk]} (${d.renk})`;
+        await bekle(150);
+      }
+    })();
+  }
+  temizle = () => { calis = false; arac.kapat(); sim.kapat(); };
 }
 
 /* ---------- Ayarlar ---------- */
@@ -269,3 +332,8 @@ function ayarSayfasi() {
 }
 
 git();
+
+// Uygulama olarak kurulabilmesi ve internetsiz çalışması için
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service worker kurulamadı', e));
+}
