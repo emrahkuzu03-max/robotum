@@ -1,0 +1,9 @@
+{
+  "name": "Robotum – EV3 Robot Okulu",
+  "short_name": "Robotum",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffcf00",
+  "icons": [{ "src": "ikon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
