@@ -1,6 +1,6 @@
 // Çevrimdışı çalışma: uygulama dosyalarını saklar, internet varsa arka planda günceller.
 // Dosyalar değişince SURUM'u artırın.
-const SURUM = 'robotum-v2';
+const SURUM = 'robotum-v4';
 const DOSYALAR = [
   './', 'index.html', 'manifest.json', 'ikon.svg', 'css/stil.css',
   'ikonlar/ikon-192.png', 'ikonlar/ikon-512.png', 'ikonlar/ikon-maskable-512.png',
