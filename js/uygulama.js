@@ -6,6 +6,7 @@ import { olcerKur, denemeKur, BASLANGIC } from './olcer.js';
 import { kumandaKur, sesCal } from './kumanda.js';
 import { programKur } from './program.js';
 import { simKur } from './sim.js';
+import { semaSVG, esyalarHTML, BAGLANTI } from './resimler.js';
 
 const icerik = $('#icerik');
 let temizle = () => {};
@@ -51,6 +52,7 @@ function git() {
   const m = h.match(/^ders-(\d+)$/);
   if (m) { const ders = DERSLER.find(x => x.id === +m[1]); if (ders && acikMi(ders)) { dersSayfasi(ders); return scrollTo(0, 0); } }
   if (h === 'ayarlar') { ayarSayfasi(); return scrollTo(0, 0); }
+  if (h === 'sema') { semaSayfasi(); return scrollTo(0, 0); }
   anaSayfa();
 }
 addEventListener('hashchange', git);
@@ -95,6 +97,10 @@ function dersSayfasi(ders) {
         <div class="anlatim">
           ${ders.anlatim.map(([b, t]) => `<section class="bilgi"><h3>${esc(b)}</h3><p>${esc(t)}</p></section>`).join('')}
           ${ders.ilginc ? `<section class="ilginc"><h3>Biliyor muydun?</h3><p>${esc(ders.ilginc)}</p></section>` : ''}
+          ${ders.malzemeler ? `<section class="bilgi malzeme"><h3>Deneme malzemeleri</h3><div class="esyalar">${esyalarHTML(ders.malzemeler)}</div></section>` : ''}
+          <section class="bilgi sema-kart"><h3>${ders.portlar ? 'Nereye takılır?' : 'Bağlantı şeması'}</h3>
+            <div class="sema">${semaSVG(ders.portlar)}</div>
+            <p class="ipucu">${ders.portlar ? 'Renkli olanlar bu derste gerekenler. ' : ''}Başka bir yuvaya taktıysan da olur: site sensörü kendisi bulur. <a href="#sema">Şemanın tamamı</a></p></section>
         </div>
         <div class="calisma">
           <section class="kart canli"><h2>${calismaBaslik}</h2><div class="alan"></div></section>
@@ -296,6 +302,21 @@ function hareketAlani(alan, ders, gorev) {
     })();
   }
   temizle = () => { calis = false; arac.kapat(); sim.kapat(); };
+}
+
+/* ---------- Bağlantı şeması ---------- */
+function semaSayfasi() {
+  icerik.innerHTML = `
+    <article class="ders sema-sayfa" style="--renk:#0055bf">
+      <a href="#ana" class="geri-link">← Tüm dersler</a>
+      <h1>Bağlantı şeması</h1>
+      <p class="giris-koyu">Sensörler üstteki <b>mavi 1–4</b> yuvalarına, motorlar alttaki <b>kırmızı A–D</b> yuvalarına takılır. Robotunu böyle kurarsan bütün dersler kolayca çalışır.</p>
+      <div class="sema buyuk">${semaSVG(null)}</div>
+      <table class="stack sema-tablo"><thead><tr><th>Yuva</th><th>Ne takılır?</th><th>Hangi derste?</th></tr></thead><tbody>
+        ${BAGLANTI.map(b => `<tr><td><b>${b.port}</b></td><td>${esc(b.ad)}</td><td>${esc(DERSLER.filter(d => d.portlar && d.portlar.includes(b.port)).map(d => d.id + '. ' + d.baslik).join(', ') || '–')}</td></tr>`).join('')}
+      </tbody></table>
+      <section class="bilgi"><h3>İpuçları</h3><p>Kabloyu “klik” sesi gelene kadar it. Sensörü başka bir yuvaya taktıysan da sorun yok: site hangi yuvada olduğunu kendisi bulur. Sadece tekerlek motorları için <a href="#ayarlar">Ayarlar</a>’da sol ve sağ motoru seçebilirsin.</p></section>
+    </article>`;
 }
 
 /* ---------- Ayarlar ---------- */

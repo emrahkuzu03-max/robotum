@@ -7,7 +7,7 @@ import base64, pathlib, re
 
 KOK = pathlib.Path(__file__).resolve().parent.parent
 # Bağımlılık sırası: önce kullanılan modüller
-SIRA = ['ortak', 'ev3', 'sim', 'dersler', 'olcer', 'kumanda', 'program', 'uygulama']
+SIRA = ['ortak', 'ev3', 'sim', 'dersler', 'olcer', 'kumanda', 'program', 'resimler', 'uygulama']
 
 js = []
 for ad in SIRA:

@@ -264,3 +264,19 @@ export const DERSLER = [
   },
   { id: 12, katman: 3, tur: 'yakinda', baslik: 'Serbest proje: kendi robotunu tasarla' }
 ];
+
+// Her ders için: bağlantı şemasında vurgulanacak yuvalar ve deneme malzemeleri
+const EK = {
+  1: { portlar: null, malzemeler: ['pil', 'kablo'] },
+  2: { portlar: ['1'], malzemeler: ['parmak', 'kitap'] },
+  3: { portlar: ['3'], malzemeler: ['kagitlar', 'oyuncak'] },
+  4: { portlar: ['4'], malzemeler: ['el', 'kutu', 'cetvel'] },
+  5: { portlar: ['2'], malzemeler: ['masa'] },
+  6: { portlar: ['B', 'C'], malzemeler: ['tekerlek'] },
+  7: { portlar: ['B', 'C'], malzemeler: ['masa'] },
+  8: { portlar: ['B', 'C'], malzemeler: ['masa'] },
+  9: { portlar: ['4', 'B', 'C'], malzemeler: ['kutu', 'kitap'] },
+  10: { portlar: ['3', 'B', 'C'], malzemeler: ['kagitlar'] },
+  11: { portlar: ['3', 'B', 'C'], malzemeler: ['bant', 'zemin'] }
+};
+DERSLER.forEach(d => Object.assign(d, EK[d.id] || {}));
